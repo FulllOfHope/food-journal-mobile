@@ -252,7 +252,7 @@ private fun MonthGrid(
             val date = currentMonth.plusDays(dayIndex.toLong())
             val records = state.cycleMeals[date] ?: emptyList()
             val dayMap = records.associateBy { it.mealType }
-            val rule = BillingEngine.ruleFor(date, state.config)
+            val rule = BillingEngine.ruleFor(date, state.config, state.vacations)
             val isSelected = date == state.selectedDate
 
             BoxWithConstraints(
@@ -344,7 +344,7 @@ private fun SelectedDayPanel(
 ) {
     val colors = LocalMessColors.current
     val date = state.selectedDate
-    val rule = BillingEngine.ruleFor(date, state.config)
+    val rule = BillingEngine.ruleFor(date, state.config, state.vacations)
     val records = state.cycleMeals[date] ?: emptyList()
     val dayMap = records.associateBy { it.mealType }
 
@@ -355,7 +355,7 @@ private fun SelectedDayPanel(
     }
     val closedMeals = MealType.values().filter { it !in meals }
     val eatenCount = meals.count { dayMap[it]?.status ?: true }
-    val dailyTotal = BillingEngine.dayLiability(date, dayMap, state.config)
+    val dailyTotal = BillingEngine.dayLiability(date, dayMap, state.config, state.vacations)
 
     Card(
         modifier = modifier,

@@ -4,6 +4,7 @@ import com.messledger.app.data.Config
 import com.messledger.app.data.DayRule
 import com.messledger.app.data.MealRecord
 import com.messledger.app.data.MealType
+import com.messledger.app.data.VacationRange
 import java.time.LocalDate
 import java.time.DayOfWeek
 import java.time.format.DateTimeFormatter
@@ -19,13 +20,32 @@ object BillingEngine {
             DayRule(breakfast = true, lunchPortions = 1, dinner = true)
         }
 
-    /** The saved override for a date, or the weekday default if none exists. */
-    fun ruleFor(date: LocalDate, config: Config): DayRule =
-        config.dayRules[date.toString()] ?: defaultRule(date)
+    /** True when the date falls inside a saved vacation span. */
+    fun isVacation(date: LocalDate, vacations: List<VacationRange>): Boolean =
+        vacations.any { it.contains(date) }
+
+    /**
+     * The saved override for a date, or the weekday default if none exists.
+     * A vacation closes every meal, so no record can be logged, no rebate is
+     * spent and the day contributes nothing to the bill.
+     */
+    fun ruleFor(
+        date: LocalDate,
+        config: Config,
+        vacations: List<VacationRange> = emptyList()
+    ): DayRule = when {
+        isVacation(date, vacations) -> DayRule(breakfast = false, lunchPortions = 0, dinner = false)
+        else -> config.dayRules[date.toString()] ?: defaultRule(date)
+    }
 
     /** One portion of a meal, before tax. Feasts are set per date. */
-    fun mealUnitPrice(date: LocalDate, mealType: MealType, config: Config): Float {
-        val rule = ruleFor(date, config)
+    fun mealUnitPrice(
+        date: LocalDate,
+        mealType: MealType,
+        config: Config,
+        vacations: List<VacationRange> = emptyList()
+    ): Float {
+        val rule = ruleFor(date, config, vacations)
         return when (mealType) {
             MealType.BREAKFAST -> if (rule.breakfast) config.priceBreakfast else 0f
             MealType.LUNCH -> config.priceLunch * rule.lunchPortions
@@ -47,9 +67,10 @@ object BillingEngine {
     fun daySubtotal(
         date: LocalDate,
         records: Map<MealType, MealRecord>,
-        config: Config
+        config: Config,
+        vacations: List<VacationRange> = emptyList()
     ): Float {
-        val rule = ruleFor(date, config)
+        val rule = ruleFor(date, config, vacations)
         var subtotal = 0.0f
 
         if (rule.breakfast && records[MealType.BREAKFAST]?.status != false) {
@@ -65,7 +86,7 @@ object BillingEngine {
         for (mealType in MealType.values()) {
             val guests = records[mealType]?.guestCount ?: 0
             if (guests > 0) {
-                subtotal += mealUnitPrice(date, mealType, config) * guests
+                subtotal += mealUnitPrice(date, mealType, config, vacations) * guests
             }
         }
 
@@ -78,10 +99,11 @@ object BillingEngine {
     fun dayLiability(
         date: LocalDate,
         records: Map<MealType, MealRecord>,
-        config: Config
+        config: Config,
+        vacations: List<VacationRange> = emptyList()
     ): Float {
         val taxMultiplier = 1.0f + (config.taxPercent / 100.0f)
-        return daySubtotal(date, records, config) * taxMultiplier
+        return daySubtotal(date, records, config, vacations) * taxMultiplier
     }
 
     /**
@@ -89,11 +111,15 @@ object BillingEngine {
      * Saturday Lunch = 2 portions. Saturday Dinner = 0 portions.
      * Guest portions are billed even when the host's meal was skipped.
      */
-    fun calculateLiability(records: List<MealRecord>, config: Config): Float {
+    fun calculateLiability(
+        records: List<MealRecord>,
+        config: Config,
+        vacations: List<VacationRange> = emptyList()
+    ): Float {
         var subtotal = 0.0f
         for (record in records) {
             val date = LocalDate.parse(record.date, dateFormatter)
-            val unitPrice = mealUnitPrice(date, record.mealType, config)
+            val unitPrice = mealUnitPrice(date, record.mealType, config, vacations)
 
             if (record.status) {
                 subtotal += unitPrice

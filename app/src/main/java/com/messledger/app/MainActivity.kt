@@ -15,13 +15,13 @@ import androidx.glance.appwidget.updateAll
 import androidx.lifecycle.ViewModelProvider
 import com.messledger.app.data.ConfigDataStore
 import com.messledger.app.data.MessLedgerDatabase
+import com.messledger.app.data.PaletteSettings
 import com.messledger.app.data.ThemeMode
 import com.messledger.app.ui.MainScreen
-import com.messledger.app.ui.theme.DarkMessColors
 import com.messledger.app.updates.UpdateManager
 import com.messledger.app.updates.UpdateNotifier
 import com.messledger.app.ui.theme.FoodJournalTheme
-import com.messledger.app.ui.theme.LightMessColors
+import com.messledger.app.ui.theme.Palettes
 import com.messledger.app.viewmodel.MessViewModel
 import com.messledger.app.viewmodel.MessViewModelFactory
 import com.messledger.app.widget.MessGlanceWidget
@@ -49,7 +49,10 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.DARK -> true
             }
         }
-        val initialCanvas = if (initialDark) DarkMessColors.background else LightMessColors.background
+        val initialPalette = runBlocking { configDataStore.paletteFlow.first() }
+        val initialCanvas = Palettes.resolve(initialPalette).let {
+            if (initialDark) it.dark.background else it.light.background
+        }
         window.statusBarColor = initialCanvas.toArgb()
         window.navigationBarColor = initialCanvas.toArgb()
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -63,6 +66,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val themeMode by viewModel.themeMode.collectAsState()
+            val palette by viewModel.palette.collectAsState()
             val messState by viewModel.state.collectAsState()
             val systemDark = isSystemInDarkTheme()
             val darkTheme = when (themeMode) {
@@ -73,18 +77,29 @@ class MainActivity : ComponentActivity() {
 
             // Keep the home-screen widget honest: meal changes, guest additions,
             // price edits and theme flips all refresh it.
-            LaunchedEffect(darkTheme, messState.cycleMeals, messState.config) {
+            LaunchedEffect(
+                darkTheme,
+                palette,
+                messState.vacations,
+                messState.cycleMeals,
+                messState.config
+            ) {
                 MessGlanceWidget().updateAll(applicationContext)
             }
 
-            FoodJournalTheme(darkTheme = darkTheme) {
+            FoodJournalTheme(darkTheme = darkTheme, palette = palette) {
                 MainScreen(
                     viewModel = viewModel,
                     isDark = darkTheme,
                     themeMode = themeMode,
+                    palette = palette,
                     updateManager = updateManager,
                     onToggleTheme = { viewModel.toggleTheme(darkTheme) },
-                    onResetTheme = { viewModel.setThemeMode(ThemeMode.SYSTEM) }
+                    onResetTheme = { viewModel.setThemeMode(ThemeMode.SYSTEM) },
+                    onSetPalette = { viewModel.setPalette(it) },
+                    onSetCustomColors = { background, accent ->
+                        viewModel.setCustomColors(background, accent)
+                    }
                 )
             }
         }

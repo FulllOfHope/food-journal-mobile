@@ -60,9 +60,12 @@ import com.messledger.app.export.DataImporter
 import com.messledger.app.ui.AllowanceVisualizer
 import com.messledger.app.ui.DayRulesDialog
 import com.messledger.app.ui.ReceiptDialog
+import com.messledger.app.ui.ThemePaletteDialog
+import com.messledger.app.ui.VacationDialog
 import com.messledger.app.ui.theme.LocalIsNight
 import com.messledger.app.ui.theme.LocalMessColors
 import com.messledger.app.ui.theme.MessColors
+import com.messledger.app.ui.theme.Palettes
 import com.messledger.app.updates.UpdateManager
 import com.messledger.app.viewmodel.MessState
 import com.messledger.app.viewmodel.MessViewModel
@@ -79,6 +82,8 @@ fun SettingsScreen(viewModel: MessViewModel, updateManager: UpdateManager) {
     val scope = rememberCoroutineScope()
     var showReceipt by remember { mutableStateOf(false) }
     var showDayRules by remember { mutableStateOf(false) }
+    var showVacation by remember { mutableStateOf(false) }
+    var showPalette by remember { mutableStateOf(false) }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
@@ -86,7 +91,9 @@ fun SettingsScreen(viewModel: MessViewModel, updateManager: UpdateManager) {
                 scope.launch {
                     val records = viewModel.allRecords()
                     withContext(Dispatchers.IO) {
-                        DataExportManager.writeDataToUri(context, uri, records, state.config)
+                        DataExportManager.writeDataToUri(
+                            context, uri, records, state.config, state.vacations
+                        )
                     }
                     Toast.makeText(
                         context,
@@ -114,9 +121,11 @@ fun SettingsScreen(viewModel: MessViewModel, updateManager: UpdateManager) {
                 } else {
                     viewModel.importMeals(result.records)
                     viewModel.importDayRules(result.dayRules)
+                    viewModel.importVacations(result.vacations)
                     Toast.makeText(
                         context,
-                        "Imported ${result.days} days (${result.records.size} meals)",
+                        "Imported ${result.days} days (${result.records.size} meals, " +
+                            "${result.vacations.size} vacations)",
                         Toast.LENGTH_LONG
                     ).show()
                 }
@@ -193,6 +202,16 @@ fun SettingsScreen(viewModel: MessViewModel, updateManager: UpdateManager) {
                             onOpen = { showDayRules = true }
                         )
                         Spacer(modifier = Modifier.height(28.dp))
+                        VacationSection(
+                            state = state,
+                            onOpen = { showVacation = true }
+                        )
+                        Spacer(modifier = Modifier.height(28.dp))
+                        AppearanceSection(
+                            state = state,
+                            onOpen = { showPalette = true }
+                        )
+                        Spacer(modifier = Modifier.height(28.dp))
                         AllowanceSection(state = state)
                     }
 
@@ -248,6 +267,16 @@ fun SettingsScreen(viewModel: MessViewModel, updateManager: UpdateManager) {
                         onOpen = { showDayRules = true }
                     )
                     Spacer(modifier = Modifier.height(28.dp))
+                    VacationSection(
+                        state = state,
+                        onOpen = { showVacation = true }
+                    )
+                    Spacer(modifier = Modifier.height(28.dp))
+                    AppearanceSection(
+                        state = state,
+                        onOpen = { showPalette = true }
+                    )
+                    Spacer(modifier = Modifier.height(28.dp))
                     AllowanceSection(state = state)
                     Spacer(modifier = Modifier.height(28.dp))
                     BillingSection(
@@ -282,6 +311,31 @@ fun SettingsScreen(viewModel: MessViewModel, updateManager: UpdateManager) {
             state = state,
             onDismiss = { showDayRules = false },
             onSave = { date, rule -> viewModel.setDayRule(date, rule) }
+        )
+    }
+
+    if (showVacation) {
+        VacationDialog(
+            ranges = state.vacations,
+            initialStart = state.selectedDate,
+            onDismiss = { showVacation = false },
+            onAdd = { start, end -> viewModel.addVacation(start, end) },
+            onRemove = { range -> viewModel.removeVacation(range) }
+        )
+    }
+
+    if (showPalette) {
+        ThemePaletteDialog(
+            current = state.palette,
+            onDismiss = { showPalette = false },
+            onSelectPreset = { id ->
+                viewModel.setPalette(id)
+                showPalette = false
+            },
+            onApplyCustom = { background, accent ->
+                viewModel.setCustomColors(background, accent)
+                showPalette = false
+            }
         )
     }
 }
@@ -323,6 +377,85 @@ private fun DayRulesSection(
                 color = colors.brass
             )
         }
+    }
+}
+
+@Composable
+private fun VacationSection(
+    state: MessState,
+    onOpen: () -> Unit
+) {
+    val colors = LocalMessColors.current
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        LedgerHeading(
+            text = "Vacation",
+            style = MaterialTheme.typography.headlineMedium
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Away from the mess? Close a date range: those days cannot be logged, never spend a rebate, and cost nothing in the cycle bill.",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textSecondary
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedButton(
+            onClick = onOpen,
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = Color.Transparent,
+                contentColor = colors.textPrimary
+            ),
+            border = BorderStroke(1.dp, colors.ruleDark)
+        ) {
+            Text("Add vacation")
+        }
+        if (state.vacations.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "${state.vacations.size} vacation${if (state.vacations.size == 1) "" else "s"} saved",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.brass
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppearanceSection(
+    state: MessState,
+    onOpen: () -> Unit
+) {
+    val colors = LocalMessColors.current
+    val active = Palettes.resolve(state.palette)
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        LedgerHeading(
+            text = "Appearance",
+            style = MaterialTheme.typography.headlineMedium
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "One tap recolours the paper, ink, cards and accents together. You can also type any hex colour for the page and the accent.",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textSecondary
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedButton(
+            onClick = onOpen,
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = Color.Transparent,
+                contentColor = colors.textPrimary
+            ),
+            border = BorderStroke(1.dp, colors.ruleDark)
+        ) {
+            Text("Change colours")
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Current: ${active.label}",
+            style = MaterialTheme.typography.labelSmall,
+            color = active.swatch
+        )
     }
 }
 

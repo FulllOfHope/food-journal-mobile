@@ -2,8 +2,10 @@ package com.messledger.app
 
 import com.messledger.app.data.DayRule
 import com.messledger.app.data.MealType
+import com.messledger.app.data.VacationRange
 import com.messledger.app.export.DataImporter
 import com.messledger.app.export.DayRulesBackup
+import com.messledger.app.export.VacationsBackup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -198,6 +200,42 @@ class DataImporterTest {
         assertNull(result.error)
         assertEquals(1, result.days)
         assertEquals(true, result.dayRules.isEmpty())
+    }
+
+    @Test
+    fun restoresVacationsCarriedInTheExport() {
+        val spans = listOf(
+            VacationRange.of(
+                java.time.LocalDate.of(2026, 10, 10),
+                java.time.LocalDate.of(2026, 10, 14)
+            )
+        )
+        val csv = """
+            Date,Breakfast,Lunch,Dinner
+            2026-10-10,On Leave,On Leave,On Leave
+            ${VacationsBackup.lineFor(spans)}
+        """.trimIndent()
+
+        val result = DataImporter.parseCsv(csv)
+
+        assertNull(result.error)
+        assertEquals(spans, result.vacations)
+        assertEquals(0, result.records.size)
+    }
+
+    @Test
+    fun corruptVacationTagDoesNotFailTheImport() {
+        val csv = """
+            Date,Breakfast,Lunch,Dinner
+            2026-10-14,Eaten,Eaten,Missed
+            ${VacationsBackup.PREFIX}not-json
+        """.trimIndent()
+
+        val result = DataImporter.parseCsv(csv)
+
+        assertNull(result.error)
+        assertEquals(1, result.days)
+        assertEquals(true, result.vacations.isEmpty())
     }
 
     @Test

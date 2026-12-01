@@ -35,7 +35,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarDefaults
@@ -50,6 +52,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,12 +67,13 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.messledger.app.data.PaletteSettings
 import com.messledger.app.data.ThemeMode
 import com.messledger.app.updates.UpdateManager
 import com.messledger.app.ui.navigation.MessNavHost
 import com.messledger.app.ui.navigation.NavRoute
 import com.messledger.app.ui.theme.LocalMessColors
-import com.messledger.app.ui.theme.NightCanvasTop
+import com.messledger.app.ui.theme.Palettes
 import com.messledger.app.viewmodel.MessViewModel
 
 @Composable
@@ -75,13 +81,17 @@ fun MainScreen(
     viewModel: MessViewModel,
     isDark: Boolean,
     themeMode: ThemeMode,
+    palette: PaletteSettings,
     updateManager: UpdateManager,
     onToggleTheme: () -> Unit,
-    onResetTheme: () -> Unit
+    onResetTheme: () -> Unit,
+    onSetPalette: (String) -> Unit,
+    onSetCustomColors: (String, String) -> Unit
 ) {
     val navController = rememberNavController()
     val colors = LocalMessColors.current
     val context = LocalContext.current
+    var showPaletteDialog by remember { mutableStateOf(false) }
 
     val availableUpdate by updateManager.availableUpdate.collectAsState()
     val sheetVisible by updateManager.sheetVisible.collectAsState()
@@ -108,12 +118,8 @@ fun MainScreen(
         modifier = Modifier
             .fillMaxSize()
             .drawBehind {
-                if (isDark) {
-                    // AMOLED: a genuinely black page. No lamp wash, no grain.
-                    drawRect(NightCanvasTop)
-                } else {
-                    drawRect(colors.background)
-                }
+                // The resolved palette already handles day, night and AMOLED.
+                drawRect(colors.background)
             }
     ) {
         // A phone in portrait keeps the familiar bottom bar. Anything wider —
@@ -132,8 +138,10 @@ fun MainScreen(
                 LedgerTopBar(
                     isDark = isDark,
                     themeMode = themeMode,
+                    palette = palette,
                     onToggleTheme = onToggleTheme,
-                    onResetTheme = onResetTheme
+                    onResetTheme = onResetTheme,
+                    onOpenPalette = { showPaletteDialog = true }
                 )
             },
             bottomBar = {
@@ -238,6 +246,21 @@ fun MainScreen(
             onSkip = { updateManager.skipThisVersion() }
         )
     }
+
+    if (showPaletteDialog) {
+        ThemePaletteDialog(
+            current = palette,
+            onDismiss = { showPaletteDialog = false },
+            onSelectPreset = { id ->
+                onSetPalette(id)
+                showPaletteDialog = false
+            },
+            onApplyCustom = { background, accent ->
+                onSetCustomColors(background, accent)
+                showPaletteDialog = false
+            }
+        )
+    }
 }
 
 /**
@@ -249,8 +272,10 @@ fun MainScreen(
 private fun LedgerTopBar(
     isDark: Boolean,
     themeMode: ThemeMode,
+    palette: PaletteSettings,
     onToggleTheme: () -> Unit,
-    onResetTheme: () -> Unit
+    onResetTheme: () -> Unit,
+    onOpenPalette: () -> Unit
 ) {
     val colors = LocalMessColors.current
 
@@ -274,6 +299,26 @@ private fun LedgerTopBar(
             )
 
             Spacer(modifier = Modifier.weight(1f))
+
+            val swatch = Palettes.resolve(palette).swatch
+            IconButton(onClick = onOpenPalette) {
+                Box(
+                    modifier = Modifier.size(20.dp),
+                    contentAlignment = Alignment.BottomEnd
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Palette,
+                        contentDescription = "Change journal colours",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .background(swatch, CircleShape)
+                    )
+                }
+            }
 
             ThemeSwitch(
                 isDark = isDark,

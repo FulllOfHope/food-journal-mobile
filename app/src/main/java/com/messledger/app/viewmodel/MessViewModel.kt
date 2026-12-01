@@ -9,7 +9,9 @@ import com.messledger.app.data.DayRule
 import com.messledger.app.data.MealRecord
 import com.messledger.app.data.MealType
 import com.messledger.app.data.MessLedgerDao
+import com.messledger.app.data.PaletteSettings
 import com.messledger.app.data.ThemeMode
+import com.messledger.app.data.VacationRange
 import com.messledger.app.domain.BillingEngine
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -31,7 +33,17 @@ data class MessState(
     val cycleGuests: Int = 0,
     val cycleSubtotal: Float = 0.0f,
     val cycleTax: Float = 0.0f,
-    val cycleTotal: Float = 0.0f
+    val cycleTotal: Float = 0.0f,
+    /** Inclusive spans when the mess is closed; never billed or counted as misses. */
+    val vacations: List<VacationRange> = emptyList(),
+    val palette: PaletteSettings = PaletteSettings()
+)
+
+private data class Quad(
+    val date: java.time.LocalDate,
+    val config: Config,
+    val vacations: List<VacationRange>,
+    val palette: PaletteSettings
 )
 
 class MessViewModel(
@@ -44,12 +56,17 @@ class MessViewModel(
     val themeMode: StateFlow<ThemeMode> = configDataStore.themeModeFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, ThemeMode.SYSTEM)
 
+    val palette: StateFlow<PaletteSettings> = configDataStore.paletteFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, PaletteSettings())
+
     val state: StateFlow<MessState> = combine(
         _selectedDate,
-        configDataStore.configFlow
-    ) { date, config ->
-        date to config
-    }.flatMapLatest { (date, config) ->
+        configDataStore.configFlow,
+        configDataStore.vacationsFlow,
+        configDataStore.paletteFlow
+    ) { date, config, vacations, palette ->
+        Quad(date, config, vacations, palette)
+    }.flatMapLatest { (date, config, vacations, palette) ->
         val (cycleStart, cycleEnd) = BillingEngine.cycleRange(date)
         
         combine(
@@ -71,7 +88,7 @@ class MessViewModel(
             while (curr <= endCalc) {
                 val dayRecords = mealsByDate[curr] ?: emptyList()
                 val dayMap = dayRecords.associateBy { it.mealType }
-                val rule = BillingEngine.ruleFor(curr, config)
+                val rule = BillingEngine.ruleFor(curr, config, vacations)
 
                 if (rule.breakfast && dayMap[MealType.BREAKFAST]?.status == false) skippedCount += 0.5
                 if (rule.lunchPortions > 0 && dayMap[MealType.LUNCH]?.status == false) {
@@ -85,14 +102,16 @@ class MessViewModel(
                 }
                 if (rule.dinner && dayMap[MealType.DINNER]?.status != false) billedUnits += 1.0
 
-                guestCount += dayRecords.sumOf { it.guestCount }
-                subtotal += BillingEngine.daySubtotal(curr, dayMap, config)
+                if (!BillingEngine.isVacation(curr, vacations)) {
+                    guestCount += dayRecords.sumOf { it.guestCount }
+                }
+                subtotal += BillingEngine.daySubtotal(curr, dayMap, config, vacations)
 
                 elapsedDays++
                 curr = curr.plusDays(1)
             }
 
-            val dailyLiability = BillingEngine.dayLiability(date, dailyMap, config)
+            val dailyLiability = BillingEngine.dayLiability(date, dailyMap, config, vacations)
 
             // Bill every elapsed day of the cycle, not only the days that
             // happen to have a record. A day nobody touched is still a day the
@@ -103,7 +122,7 @@ class MessViewModel(
             var billingDay = cycleStart
             while (!billingDay.isAfter(endCalc)) {
                 val dayMap = mealsByDate[billingDay].orEmpty().associateBy { it.mealType }
-                val dayLiability = BillingEngine.dayLiability(billingDay, dayMap, config)
+                val dayLiability = BillingEngine.dayLiability(billingDay, dayMap, config, vacations)
 
                 if (billingDay.dayOfMonth in 3..17) {
                     batch1Liability += dayLiability
@@ -130,7 +149,9 @@ class MessViewModel(
                 cycleGuests = guestCount,
                 cycleSubtotal = subtotal,
                 cycleTax = (total - subtotal).coerceAtLeast(0f),
-                cycleTotal = total
+                cycleTotal = total,
+                vacations = vacations,
+                palette = palette
             )
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MessState())
@@ -141,7 +162,9 @@ class MessViewModel(
 
     fun toggleMeal(mealType: MealType) {
         val date = _selectedDate.value
-        val rule = BillingEngine.ruleFor(date, state.value.config)
+        val current = state.value
+        if (BillingEngine.isVacation(date, current.vacations)) return
+        val rule = BillingEngine.ruleFor(date, current.config, current.vacations)
         val served = when (mealType) {
             MealType.BREAKFAST -> rule.breakfast
             MealType.LUNCH -> rule.lunchPortions > 0
@@ -162,8 +185,10 @@ class MessViewModel(
     
     fun setAllMealsStatus(status: Boolean) {
         val date = _selectedDate.value
+        val current = state.value
+        if (BillingEngine.isVacation(date, current.vacations)) return
         viewModelScope.launch {
-            val rule = BillingEngine.ruleFor(date, state.value.config)
+            val rule = BillingEngine.ruleFor(date, current.config, current.vacations)
             if (rule.breakfast) {
                 dao.logMeal(date.toString(), MealType.BREAKFAST, status, System.currentTimeMillis())
             }
@@ -182,6 +207,7 @@ class MessViewModel(
     }
 
     fun changeGuestCount(date: LocalDate, mealType: MealType, delta: Int) {
+        if (BillingEngine.isVacation(date, state.value.vacations)) return
         viewModelScope.launch {
             val existing = dao.getMeal(date.toString(), mealType)
             val next = ((existing?.guestCount ?: 0) + delta).coerceIn(0, 20)
@@ -201,11 +227,19 @@ class MessViewModel(
     fun setRangeStatus(start: LocalDate, end: LocalDate, status: Boolean) {
         val first = if (start.isAfter(end)) end else start
         val last = if (start.isAfter(end)) start else end
-        val config = state.value.config
+        val current = state.value
+        val config = current.config
         val closedDinners = buildSet {
             var day = first
             while (!day.isAfter(last)) {
-                if (!BillingEngine.ruleFor(day, config).dinner) add(day.toString())
+                if (!BillingEngine.ruleFor(day, config, current.vacations).dinner) add(day.toString())
+                day = day.plusDays(1)
+            }
+        }
+        val closedDays = buildSet {
+            var day = first
+            while (!day.isAfter(last)) {
+                if (BillingEngine.isVacation(day, current.vacations)) add(day.toString())
                 day = day.plusDays(1)
             }
         }
@@ -215,8 +249,30 @@ class MessViewModel(
                 endDate = last.toString(),
                 status = status,
                 timestamp = System.currentTimeMillis(),
-                dinnerClosedDates = closedDinners
+                dinnerClosedDates = closedDinners,
+                skipDates = closedDays
             )
+        }
+    }
+
+    /** Close a span of days: no bills, no rebates, no meal rows can be written. */
+    fun addVacation(start: LocalDate, end: LocalDate) {
+        viewModelScope.launch {
+            configDataStore.addVacation(start, end)
+        }
+    }
+
+    fun removeVacation(range: VacationRange) {
+        viewModelScope.launch {
+            configDataStore.removeVacation(range)
+        }
+    }
+
+    /** Restore leave carried in a CSV backup, merged with spans on this device. */
+    fun importVacations(ranges: List<VacationRange>) {
+        if (ranges.isEmpty()) return
+        viewModelScope.launch {
+            configDataStore.importVacations(ranges)
         }
     }
 
@@ -245,6 +301,19 @@ class MessViewModel(
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch {
             configDataStore.setThemeMode(mode)
+        }
+    }
+
+    /** One tap on a preset recolours the whole journal, day and night. */
+    fun setPalette(id: String) {
+        viewModelScope.launch {
+            configDataStore.setPalette(id)
+        }
+    }
+
+    fun setCustomColors(backgroundHex: String, accentHex: String) {
+        viewModelScope.launch {
+            configDataStore.setCustomColors(backgroundHex, accentHex)
         }
     }
 

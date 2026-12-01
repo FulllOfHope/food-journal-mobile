@@ -40,7 +40,10 @@ import com.messledger.app.data.MealRecord
 import com.messledger.app.data.MealType
 import com.messledger.app.data.MessLedgerDatabase
 import com.messledger.app.data.ThemeMode
+import com.messledger.app.data.VacationRange
 import com.messledger.app.domain.BillingEngine
+import com.messledger.app.ui.theme.MessColors
+import com.messledger.app.ui.theme.Palettes
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.flow.first
@@ -63,29 +66,17 @@ private data class WidgetPalette(
     val gold: Color
 )
 
-private fun paletteFor(isDark: Boolean): WidgetPalette = if (isDark) {
-    WidgetPalette(
-        background = Color(0xFF121212),
-        card = Color(0xFF1E1E1E),
-        text = Color(0xFFF5F3EF),
-        secondary = Color(0xFFCCC7BF),
-        tertiary = Color(0xFF9E9890),
-        eaten = Color(0xFF93B56D),
-        skipped = Color(0xFFFF7043),
-        gold = Color(0xFFEFA963)
-    )
-} else {
-    WidgetPalette(
-        background = Color(0xFFF4F1EA),
-        card = Color(0xFFFAF8F2),
-        text = Color(0xFF212121),
-        secondary = Color(0xFF4A4843),
-        tertiary = Color(0xFF8A867E),
-        eaten = Color(0xFF5A7A2A),
-        skipped = Color(0xFFB3402E),
-        gold = Color(0xFF8A6A2F)
-    )
-}
+/** The widget uses the same resolved palette as the journal, not a copy. */
+private fun paletteFor(colors: MessColors): WidgetPalette = WidgetPalette(
+    background = colors.background,
+    card = colors.surface,
+    text = colors.textPrimary,
+    secondary = colors.textSecondary,
+    tertiary = colors.textTertiary,
+    eaten = colors.success,
+    skipped = colors.warning,
+    gold = colors.brass
+)
 
 class MessGlanceWidget : GlanceAppWidget() {
 
@@ -93,6 +84,8 @@ class MessGlanceWidget : GlanceAppWidget() {
         val configStore = ConfigDataStore(context)
         val config = configStore.configFlow.first()
         val themeMode = configStore.themeModeFlow.first()
+        val paletteSettings = configStore.paletteFlow.first()
+        val vacations = configStore.vacationsFlow.first()
 
         val systemDark = (context.resources.configuration.uiMode and
             Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -121,16 +114,22 @@ class MessGlanceWidget : GlanceAppWidget() {
         var day = cycleStart
         while (!day.isAfter(lastElapsed)) {
             val dayMap = byDate[day].orEmpty().associateBy { it.mealType }
-            rebatesUsed += skippedUnits(day, dayMap, config)
-            guests += byDate[day].orEmpty().sumOf { it.guestCount }
-            cycleTotal += BillingEngine.dayLiability(day, dayMap, config)
+            rebatesUsed += skippedUnits(day, dayMap, config, vacations)
+            if (!BillingEngine.isVacation(day, vacations)) {
+                guests += byDate[day].orEmpty().sumOf { it.guestCount }
+            }
+            cycleTotal += BillingEngine.dayLiability(day, dayMap, config, vacations)
             daysElapsed++
             day = day.plusDays(1)
         }
 
+        val choice = Palettes.resolve(paletteSettings)
+        val palette = paletteFor(if (isDark) choice.dark else choice.light)
+
         provideContent {
             WidgetContent(
-                isDark = isDark,
+                palette = palette,
+                vacations = vacations,
                 today = today,
                 todayMap = todayMap,
                 rebatesUsed = rebatesUsed,
@@ -147,7 +146,8 @@ class MessGlanceWidget : GlanceAppWidget() {
 
 @Composable
 private fun WidgetContent(
-    isDark: Boolean,
+    palette: WidgetPalette,
+    vacations: List<VacationRange>,
     today: LocalDate,
     todayMap: Map<MealType, MealRecord>,
     rebatesUsed: Double,
@@ -158,8 +158,7 @@ private fun WidgetContent(
     config: Config,
     openIntent: Intent
 ) {
-    val palette = paletteFor(isDark)
-    val rule = BillingEngine.ruleFor(today, config)
+    val rule = BillingEngine.ruleFor(today, config, vacations)
     val batch = if (today.dayOfMonth in 3..17) "Batch 1" else "Batch 2"
     val remaining = (allowance - rebatesUsed).coerceAtLeast(0.0)
 
@@ -313,11 +312,7 @@ private fun MealToggle(
     modifier: GlanceModifier = GlanceModifier
 ) {
     val tint = if (eaten) palette.eaten else palette.skipped
-    val background = if (eaten) {
-        if (palette.background.luminance() > 0.5f) Color(0xFFDDEBD2) else Color(0xFF241A12)
-    } else {
-        if (palette.background.luminance() > 0.5f) Color(0xFFF3DFD9) else Color(0xFF2A150E)
-    }
+    val background = tint.copy(alpha = if (palette.background.luminance() > 0.5f) 0.16f else 0.24f)
 
     Box(
         modifier = modifier
@@ -400,8 +395,10 @@ class ToggleMealAction : ActionCallback {
         val mealType = MealType.valueOf(mealTypeStr)
 
         val today = LocalDate.now()
-        val config = ConfigDataStore(context).configFlow.first()
-        val rule = BillingEngine.ruleFor(today, config)
+        val configStore = ConfigDataStore(context)
+        val config = configStore.configFlow.first()
+        val vacations = configStore.vacationsFlow.first()
+        val rule = BillingEngine.ruleFor(today, config, vacations)
         val served = when (mealType) {
             MealType.BREAKFAST -> rule.breakfast
             MealType.LUNCH -> rule.lunchPortions > 0
@@ -429,9 +426,10 @@ private fun cycleRange(date: LocalDate): Pair<LocalDate, LocalDate> {
 private fun skippedUnits(
     date: LocalDate,
     records: Map<MealType, MealRecord>,
-    config: Config
+    config: Config,
+    vacations: List<VacationRange> = emptyList()
 ): Double {
-    val rule = BillingEngine.ruleFor(date, config)
+    val rule = BillingEngine.ruleFor(date, config, vacations)
     var units = 0.0
     if (rule.breakfast && records[MealType.BREAKFAST]?.status == false) units += 0.5
     if (rule.lunchPortions > 0 && records[MealType.LUNCH]?.status == false) {

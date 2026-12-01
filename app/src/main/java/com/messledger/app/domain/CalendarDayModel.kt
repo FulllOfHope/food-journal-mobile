@@ -3,6 +3,7 @@ package com.messledger.app.domain
 import com.messledger.app.data.Config
 import com.messledger.app.data.MealRecord
 import com.messledger.app.data.MealType
+import com.messledger.app.data.VacationRange
 import java.time.LocalDate
 
 /** How one meal is presented in a ledger cell. */
@@ -31,7 +32,8 @@ fun mapCalendarMonth(
     month: LocalDate,
     recordsByDate: Map<LocalDate, List<MealRecord>>,
     config: Config,
-    range: Pair<LocalDate, LocalDate>? = null
+    range: Pair<LocalDate, LocalDate>? = null,
+    vacations: List<VacationRange> = emptyList()
 ): List<CalendarDayModel> {
     val first = month.withDayOfMonth(1)
     // java.time uses Monday = 1..7 (Sunday = 7); the ledger starts on Sunday = 0.
@@ -40,7 +42,7 @@ fun mapCalendarMonth(
 
     return (0 until 42).map { index ->
         val date = gridStart.plusDays(index.toLong())
-        val rule = BillingEngine.ruleFor(date, config)
+        val rule = BillingEngine.ruleFor(date, config, vacations)
         val served = buildList {
             if (rule.breakfast) add(MealType.BREAKFAST)
             if (rule.lunchPortions > 0) add(MealType.LUNCH)

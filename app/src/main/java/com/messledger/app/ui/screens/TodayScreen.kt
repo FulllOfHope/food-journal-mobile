@@ -151,6 +151,7 @@ fun TodayScreen(viewModel: MessViewModel) {
                             onPrevious = { viewModel.setSelectedDate(state.selectedDate.minusDays(1)) },
                             onNext = { viewModel.setSelectedDate(state.selectedDate.plusDays(1)) }
                         )
+                        VacationNotice(state = state)
                         Spacer(modifier = Modifier.height(12.dp))
                         DayVisual(state = state, isDark = isDark, height = visualHeight)
                         Spacer(modifier = Modifier.height(12.dp))
@@ -168,7 +169,10 @@ fun TodayScreen(viewModel: MessViewModel) {
                     ) {
                         MealRows(state = state, viewModel = viewModel, activeMeal = activeMeal)
                         Spacer(modifier = Modifier.height(20.dp))
-                        ActionButtons(viewModel = viewModel)
+                        ActionButtons(
+                            viewModel = viewModel,
+                            enabled = !BillingEngine.isVacation(state.selectedDate, state.vacations)
+                        )
                         Spacer(modifier = Modifier.height(24.dp))
                     }
                 }
@@ -191,6 +195,7 @@ fun TodayScreen(viewModel: MessViewModel) {
                         onPrevious = { viewModel.setSelectedDate(state.selectedDate.minusDays(1)) },
                         onNext = { viewModel.setSelectedDate(state.selectedDate.plusDays(1)) }
                     )
+                    VacationNotice(state = state)
                     Spacer(modifier = Modifier.height(12.dp))
                     DayVisual(state = state, isDark = isDark, height = visualHeight)
                     Spacer(modifier = Modifier.height(12.dp))
@@ -199,11 +204,34 @@ fun TodayScreen(viewModel: MessViewModel) {
                     Spacer(modifier = Modifier.height(16.dp))
                     MealRows(state = state, viewModel = viewModel, activeMeal = activeMeal)
                     Spacer(modifier = Modifier.height(20.dp))
-                    ActionButtons(viewModel = viewModel)
+                    ActionButtons(
+                        viewModel = viewModel,
+                        enabled = !BillingEngine.isVacation(state.selectedDate, state.vacations)
+                    )
                     Spacer(modifier = Modifier.height(24.dp))
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun VacationNotice(state: MessState) {
+    if (!BillingEngine.isVacation(state.selectedDate, state.vacations)) return
+    val colors = LocalMessColors.current
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.brass.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+            .border(1.dp, colors.brass.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        Text(
+            text = "On vacation — the mess is closed. This day costs ₹0 and uses no rebate.",
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.textPrimary
+        )
     }
 }
 
@@ -312,8 +340,9 @@ private fun MealRows(
     viewModel: MessViewModel,
     activeMeal: MealType?
 ) {
-    val rule = BillingEngine.ruleFor(state.selectedDate, state.config)
+    val rule = BillingEngine.ruleFor(state.selectedDate, state.config, state.vacations)
     val isServingNow = state.selectedDate == LocalDate.now()
+    val onLeave = BillingEngine.isVacation(state.selectedDate, state.vacations)
 
     val breakfastRecord = state.mealsForDate[MealType.BREAKFAST]
     MealCard(
@@ -323,8 +352,10 @@ private fun MealRows(
         previousStatus = breakfastRecord?.previousStatus,
         guestCount = breakfastRecord?.guestCount ?: 0,
         isActive = isServingNow && activeMeal == MealType.BREAKFAST,
-        onClick = { viewModel.toggleMeal(MealType.BREAKFAST) },
-        onGuestChange = { viewModel.changeGuestCount(MealType.BREAKFAST, it) }
+        onClick = { if (!onLeave) viewModel.toggleMeal(MealType.BREAKFAST) },
+        onGuestChange = if (rule.breakfast && !onLeave) {
+            { viewModel.changeGuestCount(MealType.BREAKFAST, it) }
+        } else null
     )
 
     val lunchRecord = state.mealsForDate[MealType.LUNCH]
@@ -336,8 +367,10 @@ private fun MealRows(
         guestCount = lunchRecord?.guestCount ?: 0,
         isActive = isServingNow && activeMeal == MealType.LUNCH,
         feast = rule.lunchPortions >= 2,
-        onClick = { viewModel.toggleMeal(MealType.LUNCH) },
-        onGuestChange = { viewModel.changeGuestCount(MealType.LUNCH, it) }
+        onClick = { if (!onLeave) viewModel.toggleMeal(MealType.LUNCH) },
+        onGuestChange = if (rule.lunchPortions > 0 && !onLeave) {
+            { viewModel.changeGuestCount(MealType.LUNCH, it) }
+        } else null
     )
 
     val dinnerRecord = state.mealsForDate[MealType.DINNER]
@@ -348,15 +381,15 @@ private fun MealRows(
         previousStatus = dinnerRecord?.previousStatus,
         guestCount = dinnerRecord?.guestCount ?: 0,
         isActive = isServingNow && rule.dinner && activeMeal == MealType.DINNER,
-        onClick = { if (rule.dinner) viewModel.toggleMeal(MealType.DINNER) },
-        onGuestChange = if (rule.dinner) {
+        onClick = { if (rule.dinner && !onLeave) viewModel.toggleMeal(MealType.DINNER) },
+        onGuestChange = if (rule.dinner && !onLeave) {
             { viewModel.changeGuestCount(MealType.DINNER, it) }
         } else null
     )
 }
 
 @Composable
-private fun ActionButtons(viewModel: MessViewModel) {
+private fun ActionButtons(viewModel: MessViewModel, enabled: Boolean = true) {
     val colors = LocalMessColors.current
 
     Row(
@@ -365,6 +398,7 @@ private fun ActionButtons(viewModel: MessViewModel) {
     ) {
         OutlinedButton(
             onClick = { viewModel.setAllMealsStatus(false) },
+            enabled = enabled,
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
             colors = ButtonDefaults.outlinedButtonColors(
@@ -377,6 +411,7 @@ private fun ActionButtons(viewModel: MessViewModel) {
         }
         OutlinedButton(
             onClick = { viewModel.setAllMealsStatus(true) },
+            enabled = enabled,
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
             colors = ButtonDefaults.outlinedButtonColors(
@@ -394,8 +429,10 @@ private fun ActionButtons(viewModel: MessViewModel) {
 @Composable
 private fun DaySummaryNote(state: MessState) {
     val colors = LocalMessColors.current
-    val rule = BillingEngine.ruleFor(state.selectedDate, state.config)
+    val rule = BillingEngine.ruleFor(state.selectedDate, state.config, state.vacations)
     val closed = when {
+        BillingEngine.isVacation(state.selectedDate, state.vacations) ->
+            "On vacation — the mess is closed and the day is not billed."
         !rule.breakfast && !rule.dinner -> "Breakfast and dinner are closed on this date."
         !rule.dinner -> "Dinner is closed on this date."
         !rule.breakfast -> "Breakfast is closed on this date."
@@ -427,7 +464,7 @@ private fun DaySummaryNote(state: MessState) {
 @Composable
 private fun DayVisual(state: MessState, isDark: Boolean, height: Dp) {
     val colors = LocalMessColors.current
-    val rule = BillingEngine.ruleFor(state.selectedDate, state.config)
+    val rule = BillingEngine.ruleFor(state.selectedDate, state.config, state.vacations)
 
     Box(
         modifier = Modifier
@@ -445,9 +482,9 @@ private fun DayVisual(state: MessState, isDark: Boolean, height: Dp) {
             val trunkBottom = size.height - 80f * scale
             val trunkX = center.x
 
-            val barkColor = if (isDark) colors.bark else Color(0xFF4A3B32)
-            val leafColor = if (isDark) colors.leaf else Color(0xFF5A7A2A)
-            val tangerineColor = if (isDark) colors.tangerine else Color(0xFFD97020)
+            val barkColor = colors.bark
+            val leafColor = colors.leaf
+            val tangerineColor = colors.tangerine
 
             val trunkPath = Path().apply {
                 moveTo(trunkX, trunkBottom)

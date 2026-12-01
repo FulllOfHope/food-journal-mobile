@@ -107,10 +107,10 @@ fun RangeActionDialog(
     }
 }
 
-private enum class RangePicker { START, END }
+internal enum class RangePicker { START, END }
 
 @Composable
-private fun RangeDateField(
+internal fun RangeDateField(
     label: String,
     date: LocalDate,
     onClick: () -> Unit

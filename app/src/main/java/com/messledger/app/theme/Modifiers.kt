@@ -10,18 +10,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
-import com.messledger.app.ui.theme.CardDark
-import com.messledger.app.ui.theme.EtchedRuleStrong
-import com.messledger.app.ui.theme.Ember
 import com.messledger.app.ui.theme.LocalIsNight
-import com.messledger.app.ui.theme.NightSurfaceVariant
-import com.messledger.app.ui.theme.TextLight
+import com.messledger.app.ui.theme.LocalMessColors
+import com.messledger.app.ui.theme.MessColors
 import kotlin.random.Random
 
 /**
  * 🌞 Simulates a physically torn or uneven paper edge using a perturbed path.
  */
-fun Modifier.deckledEdge(color: Color = LedgerRule): Modifier = this.drawBehind {
+fun Modifier.deckledEdge(color: Color): Modifier = this.drawBehind {
     val strokeWidth = 1.5.dp.toPx()
     val path = Path()
     // Using a fixed seed based on size so the deckle doesn't jump/animate on recompose
@@ -102,32 +99,33 @@ fun Modifier.nightGrain(): Modifier = paperGrain(color = Color.White, alpha = 0.
  * No glow, just the same paper idea with the lights off. Active cards get a
  * muted copper rule instead of the neutral one.
  */
-private fun Modifier.etchedPanel(isActive: Boolean): Modifier = this.drawBehind {
+private fun Modifier.etchedPanel(isActive: Boolean, colors: MessColors): Modifier =
+    this.drawBehind {
     val corner = CornerRadius(6.dp.toPx())
 
     drawRoundRect(
-        color = if (isActive) NightSurfaceVariant else CardDark,
+        color = if (isActive) colors.elevated else colors.surface,
         cornerRadius = corner
     )
 
     if (isActive) {
-        // A whisper of copper in the stock, not a glow.
+        // A whisper of the accent in the stock, not a glow.
         drawRoundRect(
-            color = Ember.copy(alpha = 0.06f),
+            color = colors.tangerine.copy(alpha = 0.06f),
             cornerRadius = corner
         )
     }
 
     // A warm top edge: the page catching the lamp, not a glow.
     drawLine(
-        color = TextLight.copy(alpha = 0.045f),
+        color = colors.textPrimary.copy(alpha = 0.045f),
         start = Offset(corner.x + 4.dp.toPx(), 1.dp.toPx()),
         end = Offset(size.width - corner.x - 4.dp.toPx(), 1.dp.toPx()),
         strokeWidth = 1.dp.toPx()
     )
 
     drawRoundRect(
-        color = if (isActive) Ember.copy(alpha = 0.72f) else EtchedRuleStrong,
+        color = if (isActive) colors.tangerine.copy(alpha = 0.72f) else colors.borderStrong,
         cornerRadius = corner,
         style = Stroke(width = 1.dp.toPx())
     )
@@ -136,9 +134,9 @@ private fun Modifier.etchedPanel(isActive: Boolean): Modifier = this.drawBehind 
     val tick = 4.dp.toPx()
     val inset = 7.dp.toPx()
     val tickColor = if (isActive) {
-        Ember.copy(alpha = 0.55f)
+        colors.tangerine.copy(alpha = 0.55f)
     } else {
-        EtchedRuleStrong.copy(alpha = 0.75f)
+        colors.borderStrong.copy(alpha = 0.75f)
     }
 
     drawLine(tickColor, Offset(inset, inset), Offset(inset + tick, inset), 1.dp.toPx())
@@ -154,7 +152,7 @@ private fun Modifier.etchedPanel(isActive: Boolean): Modifier = this.drawBehind 
 /**
  * ✏️ Draws a faint pencil divider line instead of a solid UI separator
  */
-fun Modifier.pencilDivider(color: Color = PencilFaint): Modifier = this.drawBehind {
+fun Modifier.pencilDivider(color: Color): Modifier = this.drawBehind {
     val strokeWidth = 1.dp.toPx()
     val path = Path()
     val random = Random((size.width).toInt())
@@ -174,12 +172,11 @@ fun Modifier.pencilDivider(color: Color = PencilFaint): Modifier = this.drawBehi
  * The Master Adaptive Container Modifier.
  */
 fun Modifier.messLedgerBackground(): Modifier = composed {
+    val colors = LocalMessColors.current
     if (LocalIsNight.current) {
-        // Keep AMOLED black genuinely black: no grain, no wash, no pixels lit
-        // behind the content.
-        this
+        this.nightGrain()
     } else {
-        this.paperGrain()
+        this.paperGrain(color = colors.textPrimary, alpha = 0.025f)
     }
 }
 
@@ -187,10 +184,11 @@ fun Modifier.messLedgerBackground(): Modifier = composed {
  * The Master Adaptive Border Modifier.
  */
 fun Modifier.messLedgerBorder(isActive: Boolean = false): Modifier = composed {
+    val colors = LocalMessColors.current
     if (LocalIsNight.current) {
-        this.etchedPanel(isActive)
+        this.etchedPanel(isActive, colors)
     } else {
-        this.deckledEdge(color = if (isActive) StampRed else LedgerRule)
+        this.deckledEdge(color = if (isActive) colors.accentRed else colors.borderStrong)
     }
 }
 

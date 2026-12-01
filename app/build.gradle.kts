@@ -13,14 +13,34 @@ android {
         applicationId = "com.messledger.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 11
-        versionName = "2.2.0"
+        versionCode = 12
+        versionName = "2.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            val keystorePath = providers.gradleProperty("foodjournal.keystore")
+                .orElse(providers.environmentVariable("FOODJOURNAL_KEYSTORE"))
+            val storePass = providers.gradleProperty("foodjournal.storePassword")
+                .orElse(providers.environmentVariable("FOODJOURNAL_STORE_PASSWORD"))
+            val alias = providers.gradleProperty("foodjournal.keyAlias")
+                .orElse(providers.environmentVariable("FOODJOURNAL_KEY_ALIAS"))
+            val keyPass = providers.gradleProperty("foodjournal.keyPassword")
+                .orElse(providers.environmentVariable("FOODJOURNAL_KEY_PASSWORD"))
+            if (keystorePath.isPresent) {
+                storeFile = file(keystorePath.get())
+                storePassword = storePass.orNull
+                keyAlias = alias.orNull
+                keyPassword = keyPass.orNull
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release").takeIf { it.storeFile != null }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

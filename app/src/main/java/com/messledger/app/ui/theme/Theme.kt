@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import com.messledger.app.data.PaletteSettings
 
 /**
  * Semantic colours for the journal. The short legacy names stay as read-only
@@ -97,65 +98,65 @@ val AmoledMessColors = DarkMessColors.copy(
 
 val LocalMessColors = staticCompositionLocalOf { LightMessColors }
 
-private val LightColorScheme = lightColorScheme(
-    primary = Ink,
-    onPrimary = Paper,
-    secondary = Brass,
-    onSecondary = Paper,
-    tertiary = StampRed,
-    onTertiary = Paper,
-    background = Paper,
-    onBackground = Ink,
-    surface = CardLight,
-    onSurface = Ink,
-    surfaceVariant = CardLight,
-    onSurfaceVariant = InkSoft,
-    outline = RuleDk,
-    outlineVariant = Rule,
-    error = StampRed,
-    onError = Paper
-)
-
-private val DarkColorScheme = darkColorScheme(
-    primary = TextLight,
-    onPrimary = VoidColor,
-    secondary = Brass,
-    onSecondary = VoidColor,
-    tertiary = Ember,
-    onTertiary = VoidColor,
-    background = VoidColor,
-    onBackground = TextLight,
-    surface = CardDark,
-    onSurface = TextLight,
-    surfaceVariant = NightSurfaceVariant,
-    onSurfaceVariant = TextSoft,
-    outline = EtchedRuleStrong,
-    outlineVariant = EtchedRule,
-    error = Ember,
-    onError = VoidColor
-)
-
-private val AmoledColorScheme = DarkColorScheme.copy(
-    background = PageAmoled,
-    surface = SurfaceAmoled
-)
+/** Material roles follow the same semantic colours the journal draws with. */
+private fun schemeFor(colors: MessColors, dark: Boolean) = if (dark) {
+    darkColorScheme(
+        primary = colors.textPrimary,
+        onPrimary = colors.background,
+        secondary = colors.brass,
+        onSecondary = colors.background,
+        tertiary = colors.warning,
+        onTertiary = colors.background,
+        background = colors.background,
+        onBackground = colors.textPrimary,
+        surface = colors.surface,
+        onSurface = colors.textPrimary,
+        surfaceVariant = colors.elevated,
+        onSurfaceVariant = colors.textSecondary,
+        outline = colors.borderStrong,
+        outlineVariant = colors.border,
+        error = colors.warning,
+        onError = colors.background
+    )
+} else {
+    lightColorScheme(
+        primary = colors.textPrimary,
+        onPrimary = colors.background,
+        secondary = colors.brass,
+        onSecondary = colors.background,
+        tertiary = colors.warning,
+        onTertiary = colors.background,
+        background = colors.background,
+        onBackground = colors.textPrimary,
+        surface = colors.surface,
+        onSurface = colors.textPrimary,
+        surfaceVariant = colors.elevated,
+        onSurfaceVariant = colors.textSecondary,
+        outline = colors.borderStrong,
+        outlineVariant = colors.border,
+        error = colors.warning,
+        onError = colors.background
+    )
+}
 
 @Composable
 fun FoodJournalTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     amoled: Boolean = false,
+    palette: PaletteSettings = PaletteSettings(),
     content: @Composable () -> Unit
 ) {
-    val colorScheme = when {
-        darkTheme && amoled -> AmoledColorScheme
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
-    }
+    val choice = Palettes.resolve(palette)
     val customColors = when {
-        darkTheme && amoled -> AmoledMessColors
-        darkTheme -> DarkMessColors
-        else -> LightMessColors
+        darkTheme && amoled -> choice.dark.copy(
+            background = PageAmoled,
+            surface = SurfaceAmoled,
+            elevated = SurfaceAmoled
+        )
+        darkTheme -> choice.dark
+        else -> choice.light
     }
+    val colorScheme = schemeFor(customColors, darkTheme)
 
     val view = LocalView.current
     if (!view.isInEditMode) {

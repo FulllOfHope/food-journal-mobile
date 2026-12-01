@@ -8,6 +8,7 @@ import androidx.activity.result.ActivityResult
 import com.messledger.app.data.Config
 import com.messledger.app.data.MealRecord
 import com.messledger.app.data.MealType
+import com.messledger.app.data.VacationRange
 import com.messledger.app.domain.BillingEngine
 import java.io.OutputStreamWriter
 import java.time.LocalDate
@@ -23,7 +24,13 @@ object DataExportManager {
         launcher.launch(intent)
     }
 
-    fun writeDataToUri(context: Context, uri: Uri, records: List<MealRecord>, config: Config) {
+    fun writeDataToUri(
+        context: Context,
+        uri: Uri,
+        records: List<MealRecord>,
+        config: Config,
+        vacations: List<VacationRange> = emptyList()
+    ) {
         context.contentResolver.openOutputStream(uri)?.use { outputStream ->
             OutputStreamWriter(outputStream).use { writer ->
                 // Write Header
@@ -36,7 +43,8 @@ object DataExportManager {
                     val date = LocalDate.parse(dateStr)
                     val dayMap = dayRecords.associateBy { it.mealType }
 
-                    val rule = BillingEngine.ruleFor(date, config)
+                    val onLeave = BillingEngine.isVacation(date, vacations)
+                    val rule = BillingEngine.ruleFor(date, config, vacations)
 
                     val bStatus = dayMap[MealType.BREAKFAST]?.status ?: true
                     val lStatus = dayMap[MealType.LUNCH]?.status ?: true
@@ -52,9 +60,10 @@ object DataExportManager {
                     if (rule.lunchPortions > 0) { if (lStatus) eaten++ else missed++ }
                     if (rule.dinner) { if (dStatus) eaten++ else missed++ }
 
-                    val bill = BillingEngine.dayLiability(date, dayMap, config)
+                    val bill = BillingEngine.dayLiability(date, dayMap, config, vacations)
 
                     fun cell(served: Boolean, status: Boolean) = when {
+                        onLeave -> "On Leave"
                         !served -> "N/A"
                         status -> "Eaten"
                         else -> "Missed"
@@ -72,6 +81,7 @@ object DataExportManager {
                 // Per-date overrides are not meal records, so they need their
                 // own line. Old app versions ignore it as a malformed row.
                 DayRulesBackup.lineFor(config.dayRules)?.let { writer.write("$it\n") }
+                VacationsBackup.lineFor(vacations)?.let { writer.write("$it\n") }
             }
         }
     }

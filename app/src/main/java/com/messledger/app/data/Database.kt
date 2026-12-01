@@ -115,13 +115,19 @@ interface MessLedgerDao {
         endDate: String,
         status: Boolean,
         timestamp: Long,
-        dinnerClosedDates: Set<String> = emptySet()
+        dinnerClosedDates: Set<String> = emptySet(),
+        skipDates: Set<String> = emptySet()
     ) {
         var day = LocalDate.parse(startDate)
         val end = LocalDate.parse(endDate)
         var offset = 0L
 
         while (!day.isAfter(end)) {
+            // A vacation closes the whole day: no meal row is written at all.
+            if (day.toString() in skipDates) {
+                day = day.plusDays(1)
+                continue
+            }
             val stamp = timestamp + offset
             logMeal(day.toString(), MealType.BREAKFAST, status, stamp)
             logMeal(day.toString(), MealType.LUNCH, status, stamp)

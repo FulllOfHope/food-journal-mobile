@@ -260,7 +260,7 @@ private fun TimelineList(
         items(dates) { date ->
             val records = state.cycleMeals[date] ?: emptyList()
             val isExpanded = expandedDate == date
-            val rule = BillingEngine.ruleFor(date, state.config)
+            val rule = BillingEngine.ruleFor(date, state.config, state.vacations)
             val servedMeals = buildSet {
                 if (rule.breakfast) add(MealType.BREAKFAST)
                 if (rule.lunchPortions > 0) add(MealType.LUNCH)
@@ -353,7 +353,7 @@ private fun LogMealCards(
     onToggleMeal: (LocalDate, MealType) -> Unit,
     onGuestChange: (LocalDate, MealType, Int) -> Unit
 ) {
-    val rule = BillingEngine.ruleFor(date, state.config)
+    val rule = BillingEngine.ruleFor(date, state.config, state.vacations)
     val records = state.cycleMeals[date] ?: emptyList()
     val dayMap = records.associateBy { it.mealType }
 
@@ -408,7 +408,7 @@ private fun DayDetailPane(
 ) {
     val colors = LocalMessColors.current
     val isDark = LocalIsNight.current
-    val rule = BillingEngine.ruleFor(date, state.config)
+    val rule = BillingEngine.ruleFor(date, state.config, state.vacations)
     val records = state.cycleMeals[date] ?: emptyList()
     val dayMap = records.associateBy { it.mealType }
     val meals = buildList {
@@ -417,7 +417,7 @@ private fun DayDetailPane(
         if (rule.dinner) add(MealType.DINNER)
     }
     val eatenCount = meals.count { dayMap[it]?.status ?: true }
-    val dailyTotal = BillingEngine.dayLiability(date, dayMap, state.config)
+    val dailyTotal = BillingEngine.dayLiability(date, dayMap, state.config, state.vacations)
 
     Card(
         modifier = modifier,

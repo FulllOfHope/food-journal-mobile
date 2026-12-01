@@ -36,6 +36,45 @@ data class DayRule(
     val dinner: Boolean = true
 )
 
+/**
+ * An inclusive span of days when the mess is closed. Stored as ISO dates so a
+ * backup stays human-readable and independent of the device time zone.
+ */
+@Serializable
+data class VacationRange(val start: String, val end: String) {
+    val first: LocalDate get() = LocalDate.parse(start)
+    val last: LocalDate get() = LocalDate.parse(end)
+
+    fun contains(date: LocalDate): Boolean = !date.isBefore(first) && !date.isAfter(last)
+
+    companion object {
+        fun of(start: LocalDate, end: LocalDate): VacationRange = VacationRange(
+            start = (if (end.isBefore(start)) end else start).toString(),
+            end = (if (end.isBefore(start)) start else end).toString()
+        )
+
+        /** Sorts the spans and folds overlapping or touching ones together. */
+        fun normalise(ranges: List<VacationRange>): List<VacationRange> {
+            val ordered = ranges.map { of(it.first, it.last) }
+                .sortedWith(compareBy({ it.first }, { it.last }))
+            if (ordered.isEmpty()) return emptyList()
+
+            val merged = mutableListOf<VacationRange>()
+            var current = ordered.first()
+            for (next in ordered.drop(1)) {
+                if (!next.first.isAfter(current.last.plusDays(1))) {
+                    current = of(current.first, maxOf(current.last, next.last))
+                } else {
+                    merged += current
+                    current = next
+                }
+            }
+            merged += current
+            return merged
+        }
+    }
+}
+
 data class Config(
     val priceBreakfast: Float,
     val priceLunch: Float,
@@ -61,7 +100,11 @@ class ConfigDataStore(private val context: Context) {
         val TAX_PERCENT = floatPreferencesKey("tax_percent")
         val ALLOWED_MISSES = intPreferencesKey("allowed_misses")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val THEME_PALETTE = stringPreferencesKey("theme_palette")
+        val CUSTOM_BACKGROUND_HEX = stringPreferencesKey("custom_background_hex")
+        val CUSTOM_ACCENT_HEX = stringPreferencesKey("custom_accent_hex")
         val DAY_RULES = stringPreferencesKey("day_rules")
+        val VACATION_RANGES = stringPreferencesKey("vacation_ranges")
         val UPDATE_CHECKS_ENABLED = booleanPreferencesKey("update_checks_enabled")
         val LAST_UPDATE_CHECK_AT = longPreferencesKey("last_update_check_at")
         val DISMISSED_UPDATE_VERSION = stringPreferencesKey("dismissed_update_version")
@@ -76,6 +119,16 @@ class ConfigDataStore(private val context: Context) {
                 json.decodeFromString<Map<String, DayRule>>(raw)
             }.getOrDefault(emptyMap())
         }
+
+        fun decodeVacations(raw: String?): List<VacationRange> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return runCatching {
+                VacationRange.normalise(json.decodeFromString<List<VacationRange>>(raw))
+            }.getOrDefault(emptyList())
+        }
+
+        fun encodeVacations(ranges: List<VacationRange>): String =
+            json.encodeToString(VacationRange.normalise(ranges))
     }
 
     val configFlow: Flow<Config> = context.dataStore.data
@@ -112,6 +165,37 @@ class ConfigDataStore(private val context: Context) {
         }
     }
 
+    /** Closed spans, kept out of [Config] so saving prices cannot erase them. */
+    val vacationsFlow: Flow<List<VacationRange>> = context.dataStore.data
+        .map { preferences -> decodeVacations(preferences[VACATION_RANGES]) }
+
+    suspend fun addVacation(start: LocalDate, end: LocalDate) {
+        val added = VacationRange.of(start, end)
+        context.dataStore.edit { preferences ->
+            preferences[VACATION_RANGES] = encodeVacations(
+                decodeVacations(preferences[VACATION_RANGES]) + added
+            )
+        }
+    }
+
+    suspend fun removeVacation(range: VacationRange) {
+        context.dataStore.edit { preferences ->
+            preferences[VACATION_RANGES] = encodeVacations(
+                decodeVacations(preferences[VACATION_RANGES]).filterNot { it == range }
+            )
+        }
+    }
+
+    /** Merge imported spans so a backup never drops leave already on device. */
+    suspend fun importVacations(ranges: List<VacationRange>) {
+        if (ranges.isEmpty()) return
+        context.dataStore.edit { preferences ->
+            preferences[VACATION_RANGES] = encodeVacations(
+                decodeVacations(preferences[VACATION_RANGES]) + ranges
+            )
+        }
+    }
+
     suspend fun updateConfig(config: Config) {
         context.dataStore.edit { preferences ->
             preferences[PRICE_BREAKFAST] = config.priceBreakfast
@@ -133,6 +217,30 @@ class ConfigDataStore(private val context: Context) {
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { preferences ->
             preferences[THEME_MODE] = mode.name
+        }
+    }
+
+    /** The whole palette, not just light/dark, survives restarts. */
+    val paletteFlow: Flow<PaletteSettings> = context.dataStore.data
+        .map { preferences ->
+            PaletteSettings(
+                id = preferences[THEME_PALETTE] ?: PaletteSettings.DEFAULT_ID,
+                backgroundHex = preferences[CUSTOM_BACKGROUND_HEX] ?: PaletteSettings().backgroundHex,
+                accentHex = preferences[CUSTOM_ACCENT_HEX] ?: PaletteSettings().accentHex
+            )
+        }
+
+    suspend fun setPalette(id: String) {
+        context.dataStore.edit { preferences ->
+            preferences[THEME_PALETTE] = id
+        }
+    }
+
+    suspend fun setCustomColors(backgroundHex: String, accentHex: String) {
+        context.dataStore.edit { preferences ->
+            preferences[THEME_PALETTE] = PaletteSettings.CUSTOM_ID
+            preferences[CUSTOM_BACKGROUND_HEX] = backgroundHex
+            preferences[CUSTOM_ACCENT_HEX] = accentHex
         }
     }
 
